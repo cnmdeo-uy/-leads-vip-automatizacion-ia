@@ -1,0 +1,131 @@
+{
+  "name": "Leads VIP - Envio tras Aprobacion (Workflow 2)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [ { "mode": "everyMinute" } ] },
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "additionalFields": { "viewId": "Para Enviar" }
+      },
+      "id": "n8n-0101",
+      "name": "Airtable Trigger - Aprobados (checkbox=true)",
+      "type": "n8n-nodes-base.airtableTrigger",
+      "typeVersion": 1,
+      "notes": "La vista 'Para Enviar' en Airtable debe filtrar por: Aprobado = true AND Estado = 'Esperando Aprobacion'. Esto es lo que dispara este segundo flujo cuando un humano marca el checkbox.",
+      "position": [ -700, 400 ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "fields": {
+          "values": [
+            { "name": "nombre", "stringValue": "={{$json[\"fields\"][\"Nombre\"]}}" },
+            { "name": "email", "stringValue": "={{$json[\"fields\"][\"Email\"]}}" },
+            { "name": "empresa", "stringValue": "={{$json[\"fields\"][\"Empresa\"] || \"\"}}" },
+            { "name": "recordId", "stringValue": "={{$json[\"id\"]}}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8n-0102",
+      "name": "Set - Normalizar",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [ -480, 400 ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$json[\"REMITENTE_EMAIL\"] || \"tu-cuenta@gmail.com\"}}",
+        "toEmail": "={{$json[\"email\"]}}",
+        "subject": "=Propuesta personalizada para {{$json[\"empresa\"] || $json[\"nombre\"]}}",
+        "text": "=Hola {{$json[\"nombre\"]}},\n\nGracias por tu interés. Nuestro equipo revisó tu caso personalmente y preparamos una propuesta a medida para vos.\n\nSaludos,\nEquipo Comercial",
+        "options": {}
+      },
+      "id": "n8n-0103",
+      "name": "Enviar Propuesta VIP - SMTP",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "credentials": { "smtp": { "name": "Gmail SMTP - App Password" } },
+      "continueOnFail": true,
+      "position": [ -260, 400 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json[\"error\"]}}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty" } }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8n-0104",
+      "name": "IF - Error de Envio",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ -40, 400 ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Errores", "mode": "name" },
+        "columns": {
+          "value": {
+            "Fecha": "={{$now.toISO()}}",
+            "Nodo": "Enviar Propuesta VIP - SMTP",
+            "Detalle_Error": "={{$json[\"error\"]}}",
+            "Lead_ID": "={{[$json[\"recordId\"]]}}"
+          },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0105",
+      "name": "Airtable - Registrar Error de Envio",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ 180, 300 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": { "Estado": "Enviado" },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0106",
+      "name": "Airtable - Marcar Enviado (VIP)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ 180, 500 ]
+    }
+  ],
+  "connections": {
+    "Airtable Trigger - Aprobados (checkbox=true)": {
+      "main": [ [ { "node": "Set - Normalizar", "type": "main", "index": 0 } ] ]
+    },
+    "Set - Normalizar": {
+      "main": [ [ { "node": "Enviar Propuesta VIP - SMTP", "type": "main", "index": 0 } ] ]
+    },
+    "Enviar Propuesta VIP - SMTP": {
+      "main": [ [ { "node": "IF - Error de Envio", "type": "main", "index": 0 } ] ]
+    },
+    "IF - Error de Envio": {
+      "main": [
+        [ { "node": "Airtable - Registrar Error de Envio", "type": "main", "index": 0 } ],
+        [ { "node": "Airtable - Marcar Enviado (VIP)", "type": "main", "index": 0 } ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {}
+}

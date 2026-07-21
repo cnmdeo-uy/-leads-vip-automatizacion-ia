@@ -1,0 +1,355 @@
+{
+  "name": "Leads VIP - Triage IA Simplificado (sin Slack)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [ { "mode": "everyMinute" } ] },
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "additionalFields": { "viewId": "Pendientes" }
+      },
+      "id": "n8n-0001",
+      "name": "Airtable Trigger - Leads Pendientes",
+      "type": "n8n-nodes-base.airtableTrigger",
+      "typeVersion": 1,
+      "position": [ -1180, 400 ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "fields": {
+          "values": [
+            { "name": "nombre", "stringValue": "={{$json[\"fields\"][\"Nombre\"]}}" },
+            { "name": "email", "stringValue": "={{$json[\"fields\"][\"Email\"]}}" },
+            { "name": "empresa", "stringValue": "={{$json[\"fields\"][\"Empresa\"] || \"\"}}" },
+            { "name": "mensaje", "stringValue": "={{$json[\"fields\"][\"Mensaje\"] || \"\"}}" },
+            { "name": "recordId", "stringValue": "={{$json[\"id\"]}}" },
+            { "name": "estadoActual", "stringValue": "={{$json[\"fields\"][\"Estado\"] || \"Pendiente\"}}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8n-0002",
+      "name": "Set - Normalizar Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [ -960, 400 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "leftValue": "={{$json[\"estadoActual\"]}}",
+              "rightValue": "Procesado por IA",
+              "operator": { "type": "string", "operation": "notEquals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n8n-0003",
+      "name": "IF - Evitar Bucle Infinito",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ -740, 400 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json[\"email\"]}}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty" } },
+            { "leftValue": "={{$json[\"mensaje\"]}}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n8n-0004",
+      "name": "IF - Datos Completos",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ -520, 400 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": { "Estado": "Error - Datos Incompletos" },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0005",
+      "name": "Airtable - Marcar Datos Incompletos",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ -520, 600 ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"claude-sonnet-4-6\",\n  max_tokens: 300,\n  messages: [\n    {\n      role: \"user\",\n      content: `Clasifica el siguiente lead comercial y responde SOLO con un JSON valido, sin texto adicional, con esta forma exacta: {\\\"categoria\\\": \\\"VIP|Estandar|Descartar\\\", \\\"score\\\": 0-100, \\\"justificacion\\\": \\\"texto breve\\\"}.\\n\\nNombre: ${$json[\"nombre\"]}\\nEmpresa: ${$json[\"empresa\"]}\\nMensaje: ${$json[\"mensaje\"]}`\n    }\n  ]\n}) }}"
+      },
+      "id": "n8n-0006",
+      "name": "HTTP Request - Claude API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [ -300, 320 ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nlet parsed = null;\nlet parseError = null;\ntry {\n  const rawText = item.content && item.content[0] && item.content[0].text ? item.content[0].text : '';\n  parsed = JSON.parse(rawText);\n  if (!parsed.categoria || typeof parsed.score === 'undefined') {\n    throw new Error('JSON incompleto: faltan campos categoria/score');\n  }\n} catch (e) {\n  parseError = e.message;\n}\nreturn [{\n  json: {\n    ...( $('Set - Normalizar Payload').first().json ),\n    categoria: parsed ? parsed.categoria : null,\n    score_ia: parsed ? Number(parsed.score) : null,\n    justificacion_ia: parsed ? parsed.justificacion : null,\n    ia_error: parseError,\n    ia_http_error: item.error || null\n  }\n}];"
+      },
+      "id": "n8n-0007",
+      "name": "Code - Parsear y Validar JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [ -80, 320 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json[\"ia_error\"] || $json[\"ia_http_error\"]}}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty" } }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "n8n-0008",
+      "name": "IF - Error de IA",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ 140, 320 ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Errores", "mode": "name" },
+        "columns": {
+          "value": {
+            "Fecha": "={{$now.toISO()}}",
+            "Nodo": "HTTP Request - Claude API",
+            "Detalle_Error": "={{$json[\"ia_error\"] || $json[\"ia_http_error\"]}}",
+            "Lead_ID": "={{[$json[\"recordId\"]]}}"
+          },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0009",
+      "name": "Airtable - Registrar Error",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [ 360, 180 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": { "Estado": "Error IA" },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0010",
+      "name": "Airtable - Marcar Error IA",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ 580, 180 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json[\"categoria\"]}}", "rightValue": "VIP", "operator": { "type": "string", "operation": "equals" } }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8n-0011",
+      "name": "IF - Es VIP",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ 360, 420 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": {
+            "Estado": "Esperando Aprobacion",
+            "Categoria": "={{$json[\"categoria\"]}}",
+            "Score_IA": "={{$json[\"score_ia\"]}}",
+            "Justificacion_IA": "={{$json[\"justificacion_ia\"]}}"
+          },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0012",
+      "name": "Airtable - Marcar Esperando Aprobacion",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "notes": "Punto HITL: el flujo se detiene aquí. Un humano revisa el registro en Airtable y marca el checkbox 'Aprobado' = true. Esto dispara el segundo workflow (Trigger 2).",
+      "position": [ 580, 340 ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "leftValue": "={{$json[\"categoria\"]}}", "rightValue": "Descartar", "operator": { "type": "string", "operation": "equals" } }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8n-0013",
+      "name": "IF - Es Descartar",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [ 580, 500 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": {
+            "Estado": "Descartado",
+            "Categoria": "={{$json[\"categoria\"]}}",
+            "Score_IA": "={{$json[\"score_ia\"]}}",
+            "Justificacion_IA": "={{$json[\"justificacion_ia\"]}}"
+          },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0014",
+      "name": "Airtable - Descartar Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ 800, 460 ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$json[\"REMITENTE_EMAIL\"] || \"tu-cuenta@gmail.com\"}}",
+        "toEmail": "={{$json[\"email\"]}}",
+        "subject": "=Propuesta personalizada para {{$json[\"empresa\"] || $json[\"nombre\"]}}",
+        "text": "=Hola {{$json[\"nombre\"]}},\n\nGracias por tu interés. Preparamos una propuesta personalizada para vos.\n\nSaludos,\nEquipo Comercial",
+        "options": {}
+      },
+      "id": "n8n-0015",
+      "name": "Enviar Propuesta (Estandar) - SMTP",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "credentials": { "smtp": { "name": "Gmail SMTP - App Password" } },
+      "position": [ 800, 580 ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "baseId": { "value": "={{$json[\"AIRTABLE_BASE_ID\"]}}", "mode": "id" },
+        "tableId": { "value": "Leads", "mode": "name" },
+        "id": "={{$json[\"recordId\"]}}",
+        "columns": {
+          "value": {
+            "Estado": "Enviado",
+            "Categoria": "={{$json[\"categoria\"]}}",
+            "Score_IA": "={{$json[\"score_ia\"]}}",
+            "Justificacion_IA": "={{$json[\"justificacion_ia\"]}}"
+          },
+          "mappingMode": "defineBelow"
+        }
+      },
+      "id": "n8n-0016",
+      "name": "Airtable - Marcar Enviado (Estandar)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [ 1020, 580 ]
+    }
+  ],
+  "connections": {
+    "Airtable Trigger - Leads Pendientes": {
+      "main": [ [ { "node": "Set - Normalizar Payload", "type": "main", "index": 0 } ] ]
+    },
+    "Set - Normalizar Payload": {
+      "main": [ [ { "node": "IF - Evitar Bucle Infinito", "type": "main", "index": 0 } ] ]
+    },
+    "IF - Evitar Bucle Infinito": {
+      "main": [
+        [ { "node": "IF - Datos Completos", "type": "main", "index": 0 } ],
+        []
+      ]
+    },
+    "IF - Datos Completos": {
+      "main": [
+        [ { "node": "HTTP Request - Claude API", "type": "main", "index": 0 } ],
+        [ { "node": "Airtable - Marcar Datos Incompletos", "type": "main", "index": 0 } ]
+      ]
+    },
+    "HTTP Request - Claude API": {
+      "main": [ [ { "node": "Code - Parsear y Validar JSON", "type": "main", "index": 0 } ] ]
+    },
+    "Code - Parsear y Validar JSON": {
+      "main": [ [ { "node": "IF - Error de IA", "type": "main", "index": 0 } ] ]
+    },
+    "IF - Error de IA": {
+      "main": [
+        [ { "node": "Airtable - Registrar Error", "type": "main", "index": 0 } ],
+        [ { "node": "IF - Es VIP", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Airtable - Registrar Error": {
+      "main": [ [ { "node": "Airtable - Marcar Error IA", "type": "main", "index": 0 } ] ]
+    },
+    "IF - Es VIP": {
+      "main": [
+        [ { "node": "Airtable - Marcar Esperando Aprobacion", "type": "main", "index": 0 } ],
+        [ { "node": "IF - Es Descartar", "type": "main", "index": 0 } ]
+      ]
+    },
+    "IF - Es Descartar": {
+      "main": [
+        [ { "node": "Airtable - Descartar Lead", "type": "main", "index": 0 } ],
+        [ { "node": "Enviar Propuesta (Estandar) - SMTP", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Enviar Propuesta (Estandar) - SMTP": {
+      "main": [ [ { "node": "Airtable - Marcar Enviado (Estandar)", "type": "main", "index": 0 } ] ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {}
+}
